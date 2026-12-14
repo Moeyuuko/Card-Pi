@@ -1,4 +1,5 @@
 """Pi executable discovery, installation, sessions and JSONL transport."""
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -97,7 +98,7 @@ def session_dirs(cwd):
 TRASH = ".card-pi-trash"
 
 
-def session_list(cwd, extra=None, *, trashed=False):
+def session_list(cwd, extra=None, *, trashed=False, titles=True):
     rows = []
     folders = [*session_dirs(cwd)]
     if extra:
@@ -110,25 +111,47 @@ def session_list(cwd, extra=None, *, trashed=False):
                 continue
             seen.add(path)
             try:
-                with path.open(encoding="utf-8") as source:
-                    header = json.loads(source.readline())
-                    if header.get("type") != "session" or Path(header.get("cwd", "")).resolve() != cwd:
-                        continue
-                    title = ""
-                    first = ""
-                    for line in source:
-                        try:
-                            entry = json.loads(line)
-                            if entry.get("type") == "session_info":
-                                title = entry.get("name") or title
-                            if not first and entry.get("type") == "message" and entry["message"].get("role") == "user":
-                                first = message_text(entry["message"])
-                        except (ValueError, AttributeError, KeyError, TypeError):
-                            continue
-                rows.append((path.stat().st_mtime, " ".join((title or first or path.stem).split()), path))
+                stat = path.stat()
+                title = session_title(path, cwd, stat.st_ino, stat.st_mtime_ns, stat.st_size, titles)
+                if title is not None:
+                    rows.append((stat.st_mtime, title, path))
             except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
                 continue
     return sorted(rows, reverse=True)
+
+
+@lru_cache(maxsize=512)
+def session_title(path, cwd, inode, modified, size, titles):
+    """Cache only the display title, keyed by project and file revision."""
+    with path.open(encoding="utf-8") as source:
+        header = json.loads(source.readline())
+        if header.get("type") != "session" or Path(header.get("cwd", "")).resolve() != cwd:
+            return None
+        if not titles:
+            return ""
+        title = ""
+        first = ""
+        for line in source:
+            try:
+                entry = json.loads(line)
+                if entry.get("type") == "session_info":
+                    title = entry.get("name") or title
+                if not first and entry.get("type") == "message" and entry["message"].get("role") == "user":
+                    first = message_text(entry["message"])
+            except (ValueError, AttributeError, KeyError, TypeError):
+                continue
+    return " ".join((title or first or path.stem).split())
+
+
+def valid_session(path, cwd):
+    if path.suffix != ".jsonl" or path.parent.name == TRASH or path.is_symlink():
+        return False
+    try:
+        with path.open(encoding="utf-8") as source:
+            header = json.loads(source.readline())
+        return header.get("type") == "session" and Path(header["cwd"]).resolve() == cwd
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, RuntimeError):
+        return False
 
 
 def trash_session(path):

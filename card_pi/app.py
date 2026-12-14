@@ -1,4 +1,5 @@
 """Card Pi's 320×170 launcher, workspace picker and conversation screen."""
+from bisect import bisect_right
 from collections import deque
 from contextlib import ExitStack
 from datetime import datetime
@@ -22,7 +23,7 @@ from .markdown import message_blocks, wrap_runs
 from .native import NativePi, TerminalProcess
 from .pi import (
     CONFIG, HOME, RPC, detect, installer_command, load_settings, message_text,
-    purge_session, restore_session, save_settings, session_list, trash_session, validate_pi,
+    purge_session, restore_session, save_settings, session_list, trash_session, valid_session, validate_pi,
 )
 from .version import VERSION
 
@@ -31,13 +32,14 @@ HEADER_TICKER_PERIOD = 8
 TICKER_SLIDE = 0.35
 TYPEWRITER_RATES = {"off": 0, "slow": 36, "medium": 72, "fast": 144}
 
+HOME_KEYS = tuple("1234567")
 PAGE_UP, PAGE_DOWN = 104, 109
 BG, PANEL, TEXT, DIM, ACCENT = "#10151c", "#1c2936", "#edf2f7", "#a3b4c5", "#85e6b9"
 WIDTH, HEIGHT = 320, 170
 CHAT_REPEAT_KEYS = {UP, DOWN, PAGE_UP}
 LIST_STEPS = {UP: -1, DOWN: 1, KEY_F: -1, KEY_X: 1, PAGE_UP: -6, PAGE_DOWN: 6}
 LIST_PAGES = {
-    "home", "workspace", "browse", "sessions", "trash", "delete_session", "purge_session", "chat_menu",
+    "home", "confirm_update", "workspace", "browse", "sessions", "trash", "purge_session", "chat_menu",
     "models", "settings", "pi_settings", "language", "display_settings", "display_choice", "input_settings",
     "input_choice", "dialog_select", "dialog_confirm", "slash_menu", "skills", "templates", "thinking",
     "slash_sessions", "resume_session", "confirm_compact",
@@ -50,6 +52,17 @@ DEFAULT_TERMINAL_SIZE = 9
 CTRL_Q = 16
 ON_OFF = ((True, "开启"), (False, "关闭"))
 DISPLAY_SETTINGS = {
+    "header_mode": ("顶部状态栏", "compact", (("compact", "精简"), ("rotate", "轮播"))),
+    "home_action": ("首页默认项", "continue", (("continue", "继续上次会话"), ("recent", "最近项目"),
+                                          ("default", "默认项目"), ("workspace", "选择项目目录"))),
+    "home_keys": ("首页数字快捷键", True, ON_OFF),
+    "remember_position": ("记住列表位置", True, ON_OFF),
+    "session_time": ("会话修改时间", True, ON_OFF),
+    "list_position": ("列表位置和滚动条", True, ON_OFF),
+    "path_tail": ("优先显示路径末尾", True, ON_OFF),
+    "feedback": ("操作成功提示", True, ON_OFF),
+    "timing": ("请求和工具计时", True, ON_OFF),
+    "input_rows": ("输入框最大行数", 3, tuple((n, str(n)) for n in (1, 2, 3))),
     "font_edges": ("字体边缘", "pixel", (("pixel", "像素"), ("smooth", "平滑"))),
     "typewriter": ("打字机效果", "medium",
                    (("off", "关闭"), ("slow", "慢速"), ("medium", "中速"), ("fast", "快速"))),
@@ -98,6 +111,7 @@ class Screen:
                 continue
         else:
             self.font = self.small = ImageFont.load_default()
+        self.draft_cache = None
         self.terminal_fonts = {}
         for size in TERMINAL_SIZES:
             font = mono_font(size)
@@ -196,17 +210,28 @@ class Screen:
         draw.rectangle((0, 0, WIDTH, 24), fill=PANEL)
         version = "Card Pi " + VERSION.replace("~", " ")
         now = app.ticker_time
-        clock = datetime.now().strftime("%m-%d %H:%M")
-        header = [version, f"{clock}  {app.battery_label()}"]
+        clock = datetime.now()
+        battery = app.battery_label()
+        compact = app.display_value("header_mode") == "compact"
+        if app.page in LIST_PAGES and len(app.rows) > 6 and app.page != "home" and app.display_value("list_position"):
+            header = [f"{app.selected + 1}/{len(app.rows)}"]
+        elif compact and app.page != "home":
+            header = [f"{clock:%H:%M}  {app.battery or '—'}"]
+        else:
+            header = [version, f"{clock:%m-%d %H:%M}  {battery}"]
         width = ceil(max(self.small.getlength(label) for label in header)) + 2
         self.ticker(image, (314 - width, 0, width, 24), header, now,
                     fontmode=draw.fontmode, right=True, period=HEADER_TICKER_PERIOD)
-        title = self.clip(app.title(), 296 - width)
-        draw.text((7, 12), title, fill=ACCENT, font=self.font, anchor="lm")
+        title = self.clip(app.title(), 296 - width, tail=app.page == "browse" and app.display_value("path_tail"))
+        color = "#ff8888" if app.page == "purge_session" else ACCENT
+        draw.text((7, 12), title, fill=color, font=self.font, anchor="lm")
         if app.page == "chat":
             self.chat(image, draw, app)
         else:
             self.menu(draw, app)
+        if app.toast and not (app.page == "chat" and app.composition()[0]):
+            draw.rectangle((0, 150, WIDTH, HEIGHT), fill=PANEL)
+            draw.text((160, 159), self.clip(app.toast, 306, self.small), font=self.small, anchor="mm", fill=TEXT)
         return image
 
     def terminal(self, draw, terminal, size, label, *, show_cursor=True):
@@ -276,21 +301,42 @@ class Screen:
             rows = app.rows
             row_height, visible = (17, 7) if app.page == "home" else (19, 6)
             start = max(0, app.selected - visible + 1)
-            for i, (label, _) in enumerate(rows[start:start + visible], start):
+            show_bar = len(rows) > visible and app.display_value("list_position")
+            if show_bar:
+                height = visible * row_height
+                thumb = max(6, height * visible // len(rows))
+                top = 28 + (height - thumb) * start // (len(rows) - visible)
+                draw.rectangle((316, 28, 318, 27 + height), fill=PANEL)
+                draw.rectangle((316, top, 318, top + thumb - 1), fill=ACCENT)
+            for i, (label, entry) in enumerate(rows[start:start + visible], start):
                 y = 28 + (i - start) * row_height
+                center = y + row_height // 2
                 if i == app.selected:
-                    draw.rectangle((4, y, 315, y + row_height - 1), fill=PANEL)
-                draw.text((9, y + row_height // 2), self.clip(label, 301), font=self.font, anchor="lm",
-                          fill=ACCENT if i == app.selected else TEXT)
+                    draw.rectangle((4, y, 314, y + row_height - 1), fill=PANEL)
+                color = ACCENT if i == app.selected else TEXT
+                if app.page == "home" and app.display_value("home_keys"):
+                    label = f"{i + 1}  {label}"
+                if app.page == "purge_session" and i == 2:
+                    color = "#ff8888"
+                width = 301
+                if (app.page in {"sessions", "trash", "resume_session"} and app.display_value("session_time")
+                        and entry in app.session_times):
+                    stamp = datetime.fromtimestamp(app.session_times[entry])
+                    days = (datetime.now().date() - stamp.date()).days
+                    when = app.tr("昨天") if days == 1 else stamp.strftime("%H:%M" if days == 0 else "%m-%d")
+                    draw.text((309, center), when, font=self.small, fill=DIM, anchor="rm")
+                    width -= ceil(self.small.getlength(when)) + 10
+                tail = app.page in {"workspace", "browse"} and app.display_value("path_tail")
+                draw.text((9, center), self.clip(label, width, tail=tail), font=self.font, anchor="lm", fill=color)
             if app.notice and not rows:
                 draw.text((9, 40), self.clip(app.notice, 300), font=self.font, fill=DIM)
             label = app.tr("↑↓ 选择   OK 确认   Esc 返回")
-            if app.page == "workspace":
+            if app.page in {"workspace", "browse"}:
                 label = app.tr("↑↓ 选择   OK 确认   7 路径   Esc 返回")
-            elif app.page == "sessions":
+            elif app.page == "sessions" and isinstance(rows[app.selected][1], Path):
                 label = app.tr("OK 打开   7 改名   8 删除   Esc 返回")
             elif app.page == "trash":
-                label = app.tr("OK 恢复   8 永久删除   Esc 返回")
+                label = app.tr("OK 恢复  8 删除  9 删除全部  Esc 返回") if rows else app.tr("Esc 返回")
             elif app.page in {"home", "chat_menu"}:
                 label = app.tr("↑↓ 选择   OK 确认   长按 Esc 退出")
         self.footer(draw, label)
@@ -347,15 +393,61 @@ class Screen:
         _, top, _, bottom = draw.textbbox((x, y), "国Ag", font=self.font, anchor=anchor)
         draw.line((caret_x, top, caret_x, bottom - 1), fill=TEXT, width=1)
 
+    def draft_lines(self, text, cursor, limit):
+        if limit == 1:
+            return [(text, cursor)]
+        # Rewrap from the last affected line. The cursor can move without remeasuring.
+        starts = [0]
+        if self.draft_cache:
+            previous, starts = self.draft_cache
+            if previous == text:
+                return self.visible_draft(text, starts, cursor, limit)
+            if text.startswith(previous) or previous.startswith(text):
+                while len(starts) > 1 and starts[-1] >= len(text):
+                    starts.pop()
+            else:
+                starts = [0]
+        while starts[-1] < len(text):
+            start = starts[-1]
+            chunk = text[start:start + 128].split("\n", 1)[0]
+            line = self.clip(chunk, 280)
+            if line != chunk:
+                starts.append(start + max(1, len(line) - 1))
+            elif start + len(chunk) < len(text):
+                end = start + len(chunk)
+                starts.append(end + int(text[end] == "\n"))
+            else:
+                break
+        self.draft_cache = text, starts
+        return self.visible_draft(text, starts, cursor, limit)
+
+    @staticmethod
+    def visible_draft(text, starts, cursor, limit):
+        active = bisect_right(starts, cursor) - 1
+        first = max(0, active - limit + 1)
+        lines = []
+        for i in range(first, min(len(starts), first + limit)):
+            end = starts[i + 1] if i + 1 < len(starts) else len(text)
+            line = text[starts[i]:end].rstrip("\n")
+            lines.append((line, cursor - starts[i] if i == active else None))
+        return lines
+
     def chat(self, image, draw, app):
         preedit, candidates, highlight = app.composition()
-        prompt_y = 132 if preedit else 145
+        lines = self.draft_lines(app.draft, app.cursor, app.display_value("input_rows"))
+        extra = 16 * (len(lines) - 1)
+        prompt_y = (132 if preedit else 145) - extra
         self.transcript(draw, app.chat_lines(self), y=26, row_height=app.chat_row_height(),
-                        visible=app.chat_rows(preedit))
+                        visible=app.chat_rows(preedit, extra))
         draw.rectangle((0, prompt_y - 14, WIDTH, HEIGHT), fill=PANEL)
         baseline = prompt_y + 7
         draw.text((6, baseline), app.input_mode(), font=self.small, anchor="ls", fill=ACCENT)
-        self.input_text(draw, app.draft, app.cursor, 280, (33, baseline), anchor="ls")
+        for i, (line, cursor) in enumerate(lines):
+            pos = (33, baseline + 16 * i)
+            if cursor is None:
+                draw.text(pos, line, font=self.font, anchor="ls", fill=TEXT)
+            else:
+                self.input_text(draw, line, cursor, 280, pos, anchor="ls")
         if preedit:
             self.candidates(draw, app, (preedit, candidates, highlight), y=142)
         else:
@@ -368,6 +460,12 @@ class Screen:
             left_pages = [*app.model_labels(), *app.usage_labels()]
             if app.notice or app.busy:
                 left_pages.insert(0, app.notice or app.tr("生成中…"))
+            if app.busy and app.request_start is not None and app.display_value("timing") and not app.notice:
+                label, started = app.tr("生成中…"), app.request_start
+                if app.running_tools:
+                    label, started = next(reversed(app.running_tools.values()))
+                    label = self.clip(label, left_width - 65, self.small)
+                left_pages = [f"{label} · {int(monotonic() - started)}s"]
             if app.ime_notice:
                 left_pages = [app.ime_notice]
             self.ticker(image, (7, 155, left_width, 15), left_pages, app.ticker_time, fontmode=draw.fontmode)
@@ -380,6 +478,13 @@ class Screen:
 class App:
     def __init__(self):
         self.ticker_time = 0
+        self.positions = {}
+        self.session_times = {}
+        self.toast = ""
+        self.toast_until = 0
+        self.request_start = None
+        self.running_tools = {}
+        self.last_second = -1
         self.stats = {}
         self.battery = None
         self.next_battery_read = 0
@@ -463,6 +568,15 @@ class App:
 
     def update(self):
         changed = False
+        now = monotonic()
+        if self.toast and now >= self.toast_until:
+            self.toast = ""
+            changed = True
+        if self.page == "chat" and self.request_start is not None and self.display_value("timing"):
+            start = next(reversed(self.running_tools.values()))[1] if self.running_tools else self.request_start
+            if int(now - start) != self.last_second:
+                self.last_second = int(now - start)
+                changed = True
         for _ in range(100):
             try:
                 action, result, error = self.results.get_nowait()
@@ -471,7 +585,13 @@ class App:
             changed = True
             if action != "ime":
                 self.working = False
-            if action == "core_update":
+            if action == "rename":
+                self.sessions()
+                if error or not result:
+                    self.detail(error or self.tr("重命名失败"), "sessions")
+                else:
+                    self.flash("已重命名")
+            elif action == "core_update":
                 self.update_finished = True
                 if result:
                     self.core = result
@@ -531,30 +651,52 @@ class App:
                 changed = True
                 if not self.rpc:
                     break
+        if not self.busy:
+            self.request_start = None
+            self.running_tools.clear()
         return self.advance_typewriter() or changed
 
-    def store(self):
+    def flash(self, message, *, error=False):
+        if error or self.display_value("feedback"):
+            self.toast = self.tr(message)
+            self.toast_until = monotonic() + (3 if error else 1.5)
+
+    def store(self, *, feedback=False):
         try:
             save_settings(self.settings)
         except OSError:
-            self.notice = self.tr("设置保存失败")
+            self.flash("设置保存失败", error=True)
+        else:
+            if feedback:
+                self.flash("设置已保存")
+
+    def position_key(self, page):
+        return page, self.cwd if page in {"sessions", "trash", "resume_session"} else None
 
     def list_page(self, page, rows):
         self.page = page
         self.rows = rows
         self.selected = 0
         self.notice = ""
+        saved = self.positions.get(self.position_key(page))
+        if saved and rows and self.display_value("remember_position"):
+            entry, index = saved
+            self.selected = next((i for i, (_, value) in enumerate(rows) if value == entry),
+                                 min(index, len(rows) - 1))
 
     def home(self):
+        default = "默认项目" if self.settings.get("default_directory") else "设置默认目录"
         self.list_page("home", [
+            (self.tr("继续上次会话"), "continue"),
+            (self.tr("最近项目"), "recent"),
+            (self.tr(default), "default"),
             (self.tr("选择项目目录"), "workspace"),
-            (self.tr("打开默认目录"), "default"),
-            (self.tr("继续最近项目"), "recent"),
-            (self.tr("会话管理"), "manage"),
             (self.tr("Pi 原生命令 / 登录"), "native"),
             (self.tr("设置"), "settings"),
             (self.tr("升级 Pi"), "core_update"),
         ])
+        self.selected = next(i for i, (_, action) in enumerate(self.rows)
+                             if action == self.display_value("home_action"))
 
     def preferences(self):
         default = self.settings.get("default_directory")
@@ -595,8 +737,8 @@ class App:
     def chat_row_height(self):
         return self.display_value("chat_font_size") + (6 if self.display_value("chat_line_spacing") == "relaxed" else 3)
 
-    def chat_rows(self, preedit):
-        return ((118 if preedit else 131) - 26) // self.chat_row_height()
+    def chat_rows(self, preedit, extra=0):
+        return ((118 if preedit else 131) - 26 - extra) // self.chat_row_height()
 
     def history_rows(self):
         return (HEIGHT - 16) // self.chat_row_height()
@@ -670,14 +812,39 @@ class App:
                 stored = {}
                 self.settings["pinyin"] = stored
             stored[key] = value
-        self.store()
+        self.store(feedback=True)
         self.input_settings(focus=key)
 
-    def workspace(self):
+    def remember_project(self):
+        project = str(self.cwd)
         recent = self.settings.get("recent", [])
-        rows = [(str(path), Path(path)) for path in recent
-                if isinstance(path, str) and Path(path).is_dir()]
-        self.list_page("workspace", [(self.tr("浏览文件夹"), None), *rows])
+        if not recent or recent[0] != project:
+            self.settings["recent"] = [project, *(x for x in recent if x != project)][:12]
+            self.store()
+
+    def forget_project(self, project):
+        # Keep session_files for finding the trash in custom session directories.
+        recent = self.settings.get("recent", [])
+        if project not in recent and self.settings.get("last_project") != project:
+            return
+        self.settings["recent"] = [x for x in recent if x != project]
+        if self.settings.get("last_project") == project:
+            self.settings.pop("last_project")
+        self.store()
+
+    def workspace(self):
+        rows = []
+        files = self.settings.get("session_files", {})
+        for project in self.settings.get("recent", []):
+            if not isinstance(project, str) or not Path(project).is_dir():
+                continue
+            cwd = Path(project)
+            last = files.get(project)
+            if (last and valid_session(Path(last), cwd)) or session_list(cwd, last, titles=False):
+                rows.append((project, cwd))
+            else:
+                self.forget_project(project)
+        self.list_page("workspace", [*rows, (self.tr("浏览文件夹"), None)])
 
     def browse(self, directory):
         try:
@@ -688,10 +855,11 @@ class App:
             self.detail(str(exc), "workspace")
             return
         self.browsing = directory
-        self.list_page("browse", [(self.tr("在此目录启动"), directory), ("../", directory.parent)] +
+        label = "设置默认目录" if self.workspace_target == "default" else "在此目录启动"
+        self.list_page("browse", [(self.tr(label), directory), ("../", directory.parent)] +
                        [(path.name + "/", path) for path in children])
 
-    def project(self, path):
+    def project(self, path, *, resume=None):
         try:
             path = path.expanduser().resolve(strict=True)
             if not path.is_dir():
@@ -701,37 +869,69 @@ class App:
             return
         if self.workspace_target == "default":
             self.settings["default_directory"] = str(path)
-            self.store()
+            self.store(feedback=True)
             self.workspace_target = "open"
             self.preferences()
             return
         self.cwd = path
-        old = self.settings.get("recent", [])
-        self.settings["recent"] = [str(path), *(x for x in old if x != str(path))][:12]
-        self.store()
-        self.sessions()
+        if resume and valid_session(resume, path):
+            self.remember_project()
+            self.start(resume)
+        else:
+            self.sessions()
+            if resume:
+                self.flash("上次会话不可用", error=True)
 
     def sessions(self):
         extras = self.settings.get("session_files", {})
-        paths = session_list(self.cwd, extras.get(str(self.cwd)))
-        self.list_page("sessions", [(self.tr("新建会话"), None), (self.tr("会话回收站"), "trash")] +
+        extra = extras.get(str(self.cwd))
+        paths = session_list(self.cwd, extra)
+        if paths:
+            self.remember_project()
+        else:
+            self.forget_project(str(self.cwd))
+        count = len(session_list(self.cwd, extra, trashed=True, titles=False))
+        self.session_times = {path: stamp for stamp, _, path in paths}
+        self.list_page("sessions", [(self.tr("新建会话"), None),
+                                    (f'{self.tr("会话回收站")} ({count})', "trash")] +
                        [(title, path) for _, title, path in paths])
 
     def trash(self):
         extras = self.settings.get("session_files", {})
         paths = session_list(self.cwd, extras.get(str(self.cwd)), trashed=True)
+        self.session_times = {path: stamp for stamp, _, path in paths}
         self.list_page("trash", [(title, path) for _, title, path in paths])
         if not self.rows:
             self.notice = self.tr("回收站为空")
 
-    def confirm_delete(self, path, *, permanent=False):
+    def confirm_purge(self, path):
         title = self.rows[self.selected][0]
-        page = "purge_session" if permanent else "delete_session"
-        action = "永久删除" if permanent else "移到回收站"
-        self.list_page(page, [
-            (title, None), (self.tr("取消"), "cancel"), (self.tr(action), path),
+        self.list_page("purge_session", [
+            (title, None), (self.tr("取消"), "cancel"), (self.tr("永久删除"), path),
         ])
         self.selected = 1
+
+    def confirm_purge_all(self):
+        paths = tuple(path for _, path in self.rows)
+        self.list_page("purge_session", [
+            (self.tr("本项目回收站内全部 {} 个会话").format(len(paths)), None),
+            (self.tr("取消"), "cancel"),
+            (self.tr("删除全部"), paths),
+        ])
+        self.selected = 1
+
+    def purge_all(self, paths):
+        errors = []
+        for path in paths:
+            try:
+                purge_session(path)
+            except (OSError, ValueError) as exc:
+                errors.append(str(exc))
+        if errors:
+            self.detail(self.tr("{} 个会话删除失败").format(len(errors)) + "\n" + errors[0], "trash")
+        else:
+            self.trash()
+            self.flash(self.tr("已删除 {} 个会话").format(len(paths)))
 
     def change_session_file(self, path, restore=False, *, permanent=False):
         back = "trash" if restore or permanent else "sessions"
@@ -740,11 +940,13 @@ class App:
                 purge_session(path)
             elif restore:
                 restore_session(path)
+                self.remember_project()
             else:
                 trash_session(path)
         except (OSError, ValueError) as exc:
             self.detail(str(exc), back)
             return
+        self.flash("已永久删除" if permanent else "已恢复会话" if restore else "已移入回收站")
         if back == "trash":
             self.trash()
         else:
@@ -776,7 +978,8 @@ class App:
         return {
             "check": self.tr("Card Pi  /  核心检查"), "install": self.tr("Card Pi  /  安装"),
             "home": f"Pi {self.core[1].removeprefix('v')}" if self.core else "Pi",
-            "workspace": self.tr("项目目录"), "browse": str(getattr(self, "browsing", "")),
+            "workspace": self.tr("设置默认目录" if self.workspace_target == "default" else "最近项目"), "browse": str(getattr(self, "browsing", "")),
+            "confirm_update": self.tr("确认升级 Pi？"),
             "path": self.tr("输入工作目录"), "binary": self.tr("输入 Pi 可执行文件路径"),
             "sessions": self.tr("会话  /  {}").format(self.cwd.name if self.cwd else ""),
             "chat": f"{'●' if self.busy else '○'}  {self.cwd.name if self.cwd else ''}  /  {self.session_name}",
@@ -791,7 +994,7 @@ class App:
             "display_choice": self.tr(DISPLAY_SETTINGS[self.display_setting_key][0]) if self.display_setting_key else "",
             "input_choice": self.tr(INPUT_SETTINGS.get(self.input_setting_key, ("恢复输入法默认",))[0]),
             "purge_session": self.tr("永久删除？无法恢复"),
-            "trash": self.tr("会话回收站"), "delete_session": self.tr("删除会话？"), "chat_menu": self.tr("当前会话"), "rename": self.tr("重命名会话"), "detail": self.tr("详情"),
+            "trash": self.tr("会话回收站"), "chat_menu": self.tr("当前会话"), "rename": self.tr("重命名会话"), "detail": self.tr("详情"),
             "dialog_input": self.tr("Pi 扩展输入"), "dialog_editor": self.tr("Pi 扩展编辑"),
             "dialog_select": self.tr("Pi 扩展选择"), "dialog_confirm": self.tr("Pi 扩展确认"),
         }[self.page]
@@ -841,6 +1044,8 @@ class App:
         if self.ime:
             self.ime.clear()
         self.busy = False
+        self.request_start = None
+        self.running_tools.clear()
         self.dialog = None
         self.dialogs.clear()
         self.pending.clear()
@@ -958,6 +1163,8 @@ class App:
         self.busy = True
         self.scroll = 0
         self.recalled_inputs = ()
+        self.request_start = monotonic()
+        self.running_tools.clear()
         self.send("prompt", message=self.draft)
 
     def slash_menu(self, *, refresh=True):
@@ -1007,6 +1214,7 @@ class App:
         elif action == "resume":
             extras = self.settings.get("session_files", {})
             paths = session_list(self.cwd, extras.get(str(self.cwd)))
+            self.session_times = {path: stamp for stamp, _, path in paths}
             self.list_page("resume_session", [(title, path) for _, title, path in paths])
             if not self.rows:
                 self.notice = self.tr("没有可恢复的会话")
@@ -1126,8 +1334,12 @@ class App:
             if self.notice == self.tr("正在启动 Pi…"):
                 self.notice = "" if data.get("model") else self.tr("按 / 打开 Pi 原生命令，再执行 /login")
             if self.session_file:
+                if Path(self.session_file).is_file():
+                    self.remember_project()
                 files = self.settings.setdefault("session_files", {})
-                if files.get(str(self.cwd)) != self.session_file:
+                if (files.get(str(self.cwd)) != self.session_file
+                        or self.settings.get("last_project") != str(self.cwd)):
+                    self.settings["last_project"] = str(self.cwd)
                     files[str(self.cwd)] = self.session_file
                     self.store()
         elif command == "get_messages":
@@ -1187,7 +1399,7 @@ class App:
             self.stats.pop("contextUsage", None)
             self.send("get_state")
             self.page = "chat"
-            self.notice = self.tr("已切换到 {}").format(f"{fields['provider']}/{fields['modelId']}")
+            self.flash(self.tr("已切换到 {}").format(fields["modelId"]))
         elif command == "prompt":
             value = fields["message"]
             self.remember_input(value)
@@ -1195,6 +1407,7 @@ class App:
                 self.draft, self.cursor = "", 0
         elif command == "set_session_name":
             self.session_name = fields["name"]
+            self.flash("已重命名")
         elif command == "abort":
             self.busy = False
 
@@ -1272,12 +1485,14 @@ class App:
                 self.stream_count = 0
             self.append_message(message)
         elif kind == "tool_execution_start":
+            self.running_tools[event.get("toolCallId")] = event.get("toolName") or "tool", monotonic()
             self.add_tool(event.get("toolCallId"), event.get("toolName"), event.get("args"))
         elif kind == "tool_execution_update":
             call = self.tool_calls.get(event.get("toolCallId"))
             if call:
                 call["output"] = message_text(event.get("partialResult", {}))[-30000:]
         elif kind == "tool_execution_end":
+            self.running_tools.pop(event.get("toolCallId"), None)
             self.finish_tool(event.get("toolCallId"), event.get("result", {}), event.get("isError", False))
             self.tools.append((event.get("toolName", ""), message_text(event.get("result", {}))[-3000:]))
         elif kind == "extension_ui_request":
@@ -1436,9 +1651,11 @@ class App:
             elif self.history_selected > bottom:
                 self.scroll = last - self.history_selected
 
-    def repeat_scroll(self, key):
+    def can_repeat(self, key):
         if key.alt or key.control:
             return False
+        if key.code == BACKSPACE:
+            return self.page == "chat" or self.page in TEXT_FIELDS
         if self.page in LIST_PAGES or self.page in {"history", "detail"}:
             return key.code in LIST_STEPS
         return key.code in CHAT_REPEAT_KEYS and self.page == "chat" and not self.composition()[0]
@@ -1587,6 +1804,8 @@ class App:
             self.insert(text)
 
     def handle(self, key):
+        if not key.repeat and not key.released:
+            self.toast = ""
         if key.alt and self.page not in {"native", "core_install"}:
             return
         if self.page == "native":
@@ -1651,7 +1870,31 @@ class App:
         else:
             self.handle_list(key)
 
+    def rename_file(self, path, name):
+        # A separate RPC keeps list edits out of chat history and recent sessions.
+        if not valid_session(path, self.cwd):
+            return False
+        rpc = RPC(self.core, self.cwd, path)
+        try:
+            ident = rpc.send("set_session_name", name=name)
+            deadline = monotonic() + 15
+            while monotonic() < deadline:
+                event = rpc.events.get(timeout=max(0, deadline - monotonic()))
+                if event.get("type") == "closed":
+                    return False
+                if event.get("type") == "response" and event.get("id") == ident:
+                    if not event.get("success") and event.get("error"):
+                        raise RuntimeError(event["error"])
+                    return event.get("success")
+            return False
+        except Empty:
+            return False
+        finally:
+            rpc.close()
+
     def handle_field(self, key):
+        if self.page == "rename" and self.working:
+            return
         page = self.page
         path = page in PATH_FIELDS
         if self.handle_ime(key, self.insert_field, self.composition()[0], path=path):
@@ -1661,6 +1904,8 @@ class App:
                 self.answer(cancelled=True)
             elif page == "path":
                 self.workspace()
+            elif page == "rename" and self.rename_back == "sessions":
+                self.sessions()
             elif page == "rename" and self.rename_back == "slash_sessions":
                 self.slash_sessions()
             else:
@@ -1681,6 +1926,10 @@ class App:
                     self.project(Path(self.field.strip()))
                 elif page == "binary":
                     self.check(self.field.strip())
+                elif page == "rename" and self.rename_back == "sessions":
+                    path, name = self.rename_path, self.field.strip()
+                    self.notice = self.tr("正在重命名…")
+                    self.background("rename", lambda: self.rename_file(path, name))
                 elif page == "rename":
                     self.send("set_session_name", name=self.field.strip())
                     self.page = "chat"
@@ -1696,6 +1945,13 @@ class App:
 
     def handle_list(self, key):
         page = self.page
+        if self.rows and page in {"settings", "chat_menu", "sessions", "trash", "workspace",
+                                  "display_settings", "input_settings", "pi_settings", "resume_session"}:
+            self.positions[self.position_key(page)] = self.rows[self.selected][1], self.selected
+        if (page == "home" and self.display_value("home_keys") and key.text in HOME_KEYS
+                and not key.repeat and not key.control):
+            self.open_home_menu(self.rows[int(key.text) - 1][1])
+            return
         if key.code == ESC:
             if page.startswith("dialog_"):
                 self.answer(cancelled=True)
@@ -1751,7 +2007,7 @@ class App:
                 self.display_preferences(self.display_from_chat, focus=self.display_setting_key)
             elif page == "purge_session":
                 self.trash()
-            elif page in {"trash", "delete_session"}:
+            elif page == "trash":
                 self.sessions()
             else:
                 self.home()
@@ -1760,19 +2016,25 @@ class App:
         if step and self.rows:
             self.selected = max(0, min(len(self.rows) - 1, self.selected + step))
             return
-        if page == "workspace" and key.text == "7":
+        if page in {"workspace", "browse"} and key.text == "7" and not key.repeat:
             self.edit("path", "", self.tr("绝对路径或 ~/…"))
             return
         if not self.rows or key.repeat:
             return
         entry = self.rows[self.selected][1]
+        if page == "trash" and key.text == "9":
+            self.confirm_purge_all()
+            return
         if page in {"sessions", "trash"} and key.text == "8" and isinstance(entry, Path):
-            self.confirm_delete(entry, permanent=page == "trash")
+            if page == "trash":
+                self.confirm_purge(entry)
+            else:
+                self.change_session_file(entry)
             return
         if page == "sessions" and key.text == "7" and isinstance(entry, Path):
-            self.start(entry)
-            if self.rpc:
-                self.edit("rename", "", self.tr("输入该会话的新名称"))
+            self.rename_path = entry
+            self.edit("rename", self.rows[self.selected][0], self.tr("输入该会话的新名称"))
+            self.rename_back = "sessions"
             return
         if key.code != ENTER:
             return
@@ -1781,6 +2043,11 @@ class App:
                 self.answer(**entry)
         elif page == "home":
             self.open_home_menu(entry)
+        elif page == "confirm_update":
+            if entry == "update":
+                self.start_core_update()
+            else:
+                self.home()
         elif page == "workspace":
             self.project(entry) if entry else self.browse(HOME)
         elif page == "browse":
@@ -1792,13 +2059,10 @@ class App:
         elif page == "purge_session":
             if isinstance(entry, Path):
                 self.change_session_file(entry, permanent=True)
+            elif isinstance(entry, tuple):
+                self.purge_all(entry)
             elif entry == "cancel":
                 self.trash()
-        elif page == "delete_session":
-            if isinstance(entry, Path):
-                self.change_session_file(entry)
-            elif entry == "cancel":
-                self.sessions()
         elif page == "settings":
             self.open_preference(entry)
         elif page == "pi_settings":
@@ -1809,14 +2073,14 @@ class App:
             self.save_input_choice(entry)
         elif page == "language":
             self.settings["language"] = entry
-            self.store()
+            self.store(feedback=True)
             self.preferences()
         elif page == "display_settings":
             self.display_choices(entry)
         elif page == "display_choice":
             self.settings[self.display_setting_key] = entry
             self.display_preferences(self.display_from_chat, focus=self.display_setting_key)
-            self.store()
+            self.store(feedback=True)
         elif page == "chat_menu":
             self.open_chat_menu(entry)
         elif page == "slash_menu":
@@ -1856,20 +2120,33 @@ class App:
 
     def open_home_menu(self, action):
         self.workspace_target = "open"
-        if action in {"workspace", "manage"}:
+        if action == "continue":
+            recent = self.settings.get("recent", [])
+            project = self.settings.get("last_project") or (recent[0] if recent else None)
+            if project and Path(project).is_dir():
+                session = self.settings.get("session_files", {}).get(project)
+                self.project(Path(project), resume=Path(session) if session else None)
+            else:
+                self.workspace()
+                if project:
+                    self.flash("上次会话不可用", error=True)
+        elif action == "workspace":
+            self.browse(HOME)
+        elif action == "recent":
             self.workspace()
-        elif action == "default" and self.settings.get("default_directory"):
-            self.project(Path(self.settings["default_directory"]))
-        elif action == "recent" and self.settings.get("recent"):
-            self.project(Path(self.settings["recent"][0]))
-        elif action in {"default", "recent"}:
-            self.workspace()
+        elif action == "default":
+            directory = self.settings.get("default_directory")
+            if directory:
+                self.project(Path(directory))
+            else:
+                self.workspace_target = "default"
+                self.workspace()
         elif action == "native":
             self.start_native(from_chat=False)
         elif action == "settings":
             self.preferences()
         elif action == "core_update":
-            self.start_core_update()
+            self.list_page("confirm_update", [(self.tr("取消"), "cancel"), (self.tr("升级 Pi"), "update")])
 
     def open_preference(self, action):
         if action == "language":
@@ -1887,7 +2164,7 @@ class App:
             self.workspace()
         elif action == "clear":
             self.settings.pop("default_directory", None)
-            self.store()
+            self.store(feedback=True)
             self.preferences()
 
     def open_chat_menu(self, action):
@@ -1916,6 +2193,8 @@ class App:
                 self.page = "chat"
                 self.notice = self.tr("请先按 Esc 停止当前任务")
                 return
+            if action == "sessions" and self.session_file:
+                self.positions[self.position_key("sessions")] = Path(self.session_file), 0
             self.stop()
             self.sessions() if action == "sessions" else self.home()
 
@@ -1939,7 +2218,7 @@ def main():
     signal.signal(signal.SIGINT, stop_signal)
     held_escape = {}
     modifiers = {}
-    held_scroll = {}
+    held_keys = {}
     try:
         with ExitStack() as stack, open_display() as (display, pixels):
             devices, cardputer = keyboard_fds(stack)
@@ -1971,23 +2250,23 @@ def main():
                         elif not key.released and not key.repeat:
                             held_escape[device] = monotonic()
                     elif key.released:
-                        held_scroll.pop(identity, None)
-                    elif key.repeat and identity in held_scroll:
+                        held_keys.pop(identity, None)
+                    elif key.repeat and identity in held_keys:
                         continue
-                    elif app.repeat_scroll(key):
+                    elif app.can_repeat(key):
                         if not key.repeat:
                             app.handle(key)
-                            held_scroll[identity] = monotonic() + 0.30, app.page
+                            held_keys[identity] = monotonic() + 0.30, app.page
                     else:
                         app.handle(key)
                     dirty = True
                 now = monotonic()
-                for identity, (deadline, page) in list(held_scroll.items()):
+                for identity, (deadline, page) in list(held_keys.items()):
                     device, code = identity
-                    if device not in devices:
-                        del held_scroll[identity]
-                    elif app.page == page and now >= deadline and app.repeat_scroll(KeyPress(code)):
-                        held_scroll[identity] = now + 0.09, page
+                    if device not in devices or app.page != page:
+                        del held_keys[identity]
+                    elif now >= deadline and app.can_repeat(KeyPress(code)):
+                        held_keys[identity] = now + 0.09, page
                         app.handle(KeyPress(code, repeat=True))
                         dirty = True
                 if any(monotonic() - when > 1.0 for when in held_escape.values()):

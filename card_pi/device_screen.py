@@ -61,7 +61,7 @@ def decode_key(held, code, value, cardputer=False):
         else:
             held.discard(code)
         return None
-    if value == 0 and code in (ESC, UP, DOWN, KEY_F, KEY_X, 104, 109):
+    if value == 0 and code in (ESC, BACKSPACE, UP, DOWN, KEY_F, KEY_X, 104, 109):
         return KeyPress(code, released=True)
     if value not in (1, 2):
         return None

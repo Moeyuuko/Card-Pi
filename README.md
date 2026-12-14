@@ -1,61 +1,68 @@
-# Card Pi
+<p align="center">
+  <img src="packaging/card-pi-store.png" width="88" alt="Card Pi">
+</p>
+<h1 align="center">Card Pi</h1>
+<p align="center">在 CardputerZero 上使用 Pi 编程助手，在小屏上继续终端会话。</p>
+<p align="center">
+  <a href="https://github.com/Moeyuuko/Card-Pi/releases/latest"><img src="https://img.shields.io/github/v/release/Moeyuuko/Card-Pi?color=39768f" alt="最新版本"></a>
+  <img src="https://img.shields.io/badge/Linux-ARM64-39768f" alt="Linux ARM64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-428564" alt="MIT 许可证"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/Moeyuuko/Card-Pi/releases/latest">下载最新版</a> ·
+  <a href="docs/guide.md">使用手册</a> ·
+  <a href="https://github.com/Moeyuuko/Card-Pi/issues">反馈问题</a> ·
+  <a href="README_EN.md">English</a>
+</p>
 
-Card Pi 是面向 CardputerZero（ARM64）的第三方 Pi 客户端，由独立开发者制作，非 Pi 官方出品。它在设备本机直接调用原版 [Pi](https://pi.dev/)，并把对话、项目和会话操作适配到 320×170 屏幕与实体键盘。
+Card Pi 是为 CardputerZero 的 320 × 170 屏幕和实体键盘设计的第三方 [Pi](https://pi.dev/) 客户端，提供简体中文和英文界面。
 
-Card Pi 和终端 Pi 在同一设备账号下共用 Pi 的模型登录、配置、项目扩展和会话。配置方法沿用 [Pi 官方文档](https://docs.pi.dev/latest/configuration)。你可以继续在设备终端、ZeroDesk Shell 或 SSH 中直接运行 Pi，也可以用 Card Pi 打开同一项目下的已有会话。
+Card Pi 直接调用设备上的 Pi。在同一设备账号下，它与终端共用模型登录、配置、项目扩展和会话。你可以在 SSH 或 ZeroDesk 中开始一项任务，稍后在设备上打开同一项目，继续之前的对话。
 
-## 界面演示
+## 界面预览
 
-| 首页 | Markdown 聊天 |
+| 首页 | Markdown 对话 |
 | --- | --- |
-| ![Card Pi 首页](screenshots/demo-home.png) | ![Card Pi Markdown 聊天](screenshots/demo-chat.png) |
-| **拼音候选** | **显示设置** |
-| ![Rime 拼音候选栏](screenshots/demo-pinyin.png) | ![Card Pi 显示设置](screenshots/demo-display.png) |
+| ![首页的项目与会话入口](docs/images/home.png) | ![对话中的标题和测试用例列表](docs/images/chat.png) |
+| **中文输入** | **显示设置** |
+| ![Rime 拼音候选栏](docs/images/pinyin.png) | ![状态栏和列表显示选项](docs/images/display.png) |
 
-## 功能
+使用示例数据在本地渲染，原始分辨率为 320 × 170。
 
-- **小屏对话**。流式显示 Pi 回复。输入框可用 `↑/↓` 回找已发送的输入。长按退格键可连续删除，松开即停，拼音、改名和路径输入也支持。按 `Fn+L`（外接键盘的 `Page Up`）或从会话菜单进入全屏历史。用方向键或 `F/X` 移动，长按连续滚动，`Fn+L/M` 整页翻动。命令默认以单行摘要显示，`[+]` 表示有折叠详情。在全屏历史中选中该行并按 `OK`，可查看完整命令、状态和输出。
-- **直接操作 Pi**。菜单提供模型切换、常规设置、思考强度、模型轮换范围和服务商登录。按 `/` 打开 Pi 命令菜单，选择「/skill 选择技能」即可将技能指令填入聊天输入框。菜单还支持切换模型、设置思考等级、管理会话和选择提示词模板。需要登录或打开 Pi 原生设置时，可从同一菜单进入原生界面。
-- **项目和会话管理**。浏览文件夹或输入路径启动 Pi，设置默认项目，一键继续上次会话。会话支持新建、恢复、改名，以及移入回收站后恢复或永久删除。
-- **Rime（中州韵）离线拼音**。支持全拼、自然码双拼、简繁切换、中英文标点和候选翻页。界面可独立切换简体中文和 English。
-- **检测和安装 Pi**。启动时复用可用的 Pi，缺失时提供安装按钮，从官方渠道下载到当前用户的目录。
+## 功能特性
 
-## 安装
+- **项目与会话**　浏览本地目录、设置默认项目或继续上次会话。会话可以重命名，移入回收站后也可以恢复。
+- **对话与工具**　流式阅读 Markdown 回复，在全屏历史中展开命令摘要，查看完整命令、执行状态和输出。
+- **模型与命令**　切换模型和思考等级，选择技能或提示词模板，也可进入 Pi 原生终端登录或调整设置。
+- **离线中文输入**　内置 Rime 拼音输入，支持全拼、自然码双拼、简繁切换和词频学习。
+- **小屏显示**　自定义字号、行距、字体渲染和打字机效果，在状态栏查看上下文用量、Token 消耗和费用。
 
-将 ARM64 的 `.deb` 复制到 CardputerZero，在包所在目录执行以下命令。已有旧版可用同一条命令升级。
+## 安装与使用
+
+从 [GitHub Releases](https://github.com/Moeyuuko/Card-Pi/releases/latest) 下载 ARM64 的 `.deb` 文件，复制到 CardputerZero。在只包含一个匹配版本的目录中运行以下命令安装或升级。
 
 ```sh
-sudo apt install ./card-pi_0.0.7_arm64.deb
+sudo apt install ./card-pi_*_arm64.deb
 ```
 
-未检测到 Pi 时，选择「安装 Pi」即可在 Card Pi 的内置终端运行 Pi 官方 Linux 安装器。设备没有兼容的 Node.js 或 npm 时，按官方安装器的提示选择安装方式。如果安装器询问是否立即启动 Pi，可输入 **n** 回到 Card Pi 的安装流程。安装器退出后按 **Esc** 重新检测。可从「设置 → Pi 设置 → Pi 核心信息」查看实际可执行文件路径。 [Pi 官方安装指南](https://docs.pi.dev/latest/quickstart#1-install-pi)
+1. 从设备主屏幕打开 **Card Pi**。客户端会查找本机的 Pi。若已安装但未被识别，可手动指定可执行文件路径。
+2. **安装包不包含 Pi 核心。** 首次使用 Pi 时，选择「安装」运行官方安装器，再从「设置 → Pi 设置 → 登录服务商」完成登录。已有登录可直接复用。
+3. 选择项目目录，新建会话或恢复已有会话。
 
-从源码构建时，在项目根目录运行 `python3 packaging/build_deb.py`。安装包会生成在 `dist/`。
+按键操作、拼音输入和会话管理见[使用手册](docs/guide.md)。模型和服务商配置见 [Pi 配置文档](https://docs.pi.dev/latest/configuration)。
 
-## 快速开始
+## 从源码构建
 
-1. 在设备 HOME 打开 **Card Pi**。如果没有检测到 Pi，按 **6 安装**或 **OK** 打开官方安装器，按屏幕提示完成安装。安装器退出后按 **Esc** 重新检测。如果设备已有 Pi 但未被找到，可按 **7 指定 Pi** 选择可执行文件。
-2. 首次配置模型时，进入「设置 → Pi 设置 → 登录服务商」，按 Pi 的提示完成登录，再按 **Ctrl+Q** 返回。已有 Pi 登录可直接使用。
-3. 首页按 **1** 继续上次会话，**2** 查看最近项目，**3** 打开或设置默认项目，**4** 浏览目录，**5** 打开 Pi 原生命令，**6** 进入设置，**7** 打开升级确认页。首次使用可按 **4** 选择项目，再新建会话。在最近项目或目录浏览页按 **7** 可输入绝对路径。
-4. 在对话中按 **Ctrl+Space** 切换中英文。输入 `nihao` 后按 **Space** 或 **1–5** 选字，再按 **OK** 发送。候选栏打开时，直接按 **Enter** 会把原始字母放进输入框，继续保留中文模式。候选栏打开时可用 **Fn+F/X** 或 **Fn+L/M** 翻页。
-5. 按 **Tab** 打开会话菜单。各级菜单可长按 **↑/↓** 或 **F/X** 连续移动，松键即停。全屏历史中按 **Esc** 返回对话，任意页面长按 **Esc** 返回 HOME。
+在仓库根目录运行以下命令。构建脚本仅使用 Python 标准库，生成的 ARM64 Debian 安装包位于 `dist/`。
 
-首页左侧显示 Pi 核心版本，右上角每 8 秒在 Card Pi 版本与本机日期、时间和电量之间切换。聊天底栏左侧轮播当前模型、思考等级、缓存读写、上下文用量、输入输出 Token 和费用。右侧轮播快捷键，生成时默认显示请求耗时，工具运行时显示工具名称和耗时，按 Esc 停止。首页的「升级 Pi」确认后会执行当前 Pi 的 `pi update` 并实时显示终端输出，运行结束后按 **Esc** 返回。通过官方安装器安装的 Pi 支持用此命令更新。通过其他包管理器安装的 Pi，按该包管理器的方式更新。 [Pi 更新命令](https://docs.pi.dev/latest/cli#update-pi-or-packages)
+```sh
+python3 packaging/build_deb.py
+```
 
-## 设置
+## 致谢与许可
 
-- **Pi 设置**。从首页「设置 → Pi 设置」或对话的 **Tab → Pi 设置** 打开。进入 Pi 原生页面后按 **Ctrl+Q** 返回菜单，Pi 自行保存原生设置。
-- **显示设置**。从首页「设置 → 显示设置」或对话「Tab → 显示设置」进入。字体边缘默认「像素」，也可切换为「平滑」开启抗锯齿。打字机效果默认中速，可选关闭、慢速、中速或快速。生成结束后按 Esc 可立即显示剩余文字。Markdown 默认开启，支持标题、强调、列表、引用、链接文字、代码和简化表格。关闭后按原文显示。聊天字号可选 11、13、15 px，行距可选紧凑或宽松，适用于对话和全屏历史。终端字号可选 8、9、11 px，适用于 Pi 原生命令和升级日志。
-- **界面偏好**。在「显示设置」里可选择首页默认项、开关首页数字键、切换精简或轮播状态栏，设置是否记住列表位置、显示修改时间、位置和滚动条、优先显示路径末尾、提示操作成功、显示请求和工具耗时。聊天输入框默认自动扩展到 3 行，可改为 1 或 2 行。列表位置在本次运行期间保留。
-- **输入法设置 · Rime 中州韵**。聊天、会话重命名、目录路径、Pi 可执行文件路径和扩展文本框都可按 **Ctrl+Space** 切换中英文。输入拼音后按 **Space** 或数字键选字，也可以按 **Enter** 输入原始字母。候选栏关闭后，按 **OK** 提交。可选简繁、全拼或双拼、候选数、中英文标点、字符宽度、模糊音、补全、整句候选和词频学习。恢复默认会保留已经学习的词库。首次使用某个方案时，设备可能需要短暂构建词库。
-- **会话管理**。从首页「最近项目」「默认项目」或「选择项目目录」进入会话列表。列表显示会话修改时间和回收站数量。在会话列表选中会话，按 **7** 改名，按 **8** 直接移入回收站。最后一条会话移走后，项目自动从「最近项目」移除。可从「选择项目目录」重新打开原目录，恢复会话后项目会再次出现在「最近项目」。进入「会话回收站」，选中记录后按 **OK** 恢复，按 **8** 确认永久删除单条会话，或按 **9** 查看当前项目回收站内的会话数量，选择「删除全部」并按 **OK** 确认。永久删除后无法恢复。
+感谢 [Pi](https://github.com/earendil-works/pi) 提供编程助手、RPC 接口和原生终端界面，感谢 [Rime](https://rime.im/) 及[拼音](https://github.com/rime/rime-pinyin-simp)、[朙月拼音](https://github.com/rime/rime-luna-pinyin)和[双拼](https://github.com/rime/rime-double-pinyin)方案维护者提供中文输入支持。
 
-## 许可证
+感谢 M5Stack、[CardputerZero 社区](https://github.com/CardputerZero)和 [Card HY2](https://github.com/Moeyuuko/card-hy2) 提供设备接入参考，以及 [Pillow](https://github.com/python-pillow/Pillow)、[pyte](https://github.com/selectel/pyte) 和字体维护者提供渲染与终端支持。
 
-Card Pi 自有代码采用 [MIT 许可证](LICENSE)。第三方组件适用各自的许可证。
-
-## 致谢
-
-- 感谢 Mario Zechner、Earendil 和 Pi 贡献者提供可直接调用的 Pi 核心、RPC 接口及原生终端界面。 [Pi](https://github.com/earendil-works/pi)
-- 感谢 Rime 和各方案维护者提供离线拼音引擎、简繁词库和双拼方案。 [Rime](https://rime.im/) · [袖珍简化字拼音](https://github.com/rime/rime-pinyin-simp) · [朙月拼音](https://github.com/rime/rime-luna-pinyin) · [自然码双拼](https://github.com/rime/rime-double-pinyin)
-- 感谢 M5Stack、CardputerZero 社区和 Card HY2 项目提供设备接入参考，也感谢 Pillow、pyte 及字体维护者提供渲染和终端支持。 [CardputerZero](https://github.com/CardputerZero) · [Card HY2](https://github.com/Moeyuuko/card-hy2) · [Pillow](https://github.com/python-pillow/Pillow) · [pyte](https://github.com/selectel/pyte)
+Card Pi 由独立开发者维护，自有代码采用 [MIT 许可证](LICENSE)。第三方组件遵循各自的许可证。
